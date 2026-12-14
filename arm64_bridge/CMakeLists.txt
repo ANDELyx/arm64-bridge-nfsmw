@@ -67,6 +67,13 @@ set(BRIDGE_SOURCES
     src/jni_bridge.cpp
 )
 
+# Game adapter: NFS (default, src/jni_bridge.cpp) or RR3 (src/rr3_bridge.cpp, Real Racing 3 1.1.12).
+set(BRIDGE_GAME NFS CACHE STRING "Game adapter: NFS or RR3")
+if(BRIDGE_GAME STREQUAL "RR3")
+    list(REMOVE_ITEM BRIDGE_SOURCES src/jni_bridge.cpp)
+    list(APPEND BRIDGE_SOURCES src/rr3_bridge.cpp)
+endif()
+
 # Logcat gate (src/log_gate.cpp, stage 12): liblog's print/write/vprint calls of every object linked into a target
 # go through the gate, which drops them below ANDROID_LOG_FATAL unless debug.nfsbridge.logs is 1.
 set(BRIDGE_LOG_WRAP
