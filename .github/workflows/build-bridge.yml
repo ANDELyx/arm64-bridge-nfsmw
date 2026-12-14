@@ -26,7 +26,9 @@ jobs:
         run: |
           cmake -S arm64_bridge -B build -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="${{ steps.ndk.outputs.ndk-path }}/build/cmake/android.toolchain.cmake" \
-            -DBRIDGE_TARGET=app \
+            -DBRIDGE_GAME=RR3 \
+            -DBRIDGE_TARGET=rr3bridge \
+            -DARM32_BRIDGE_ENABLE_LOGGING=ON \
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM=android-29 \
             -DANDROID_STL=c++_static \
@@ -38,11 +40,11 @@ jobs:
 
       - name: Strip
         run: |
-          "${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded build/libapp.so
-          file build/libapp.so
-          ls -l build/libapp.so
+          "${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded build/librr3bridge.so
+          file build/librr3bridge.so
+          ls -l build/librr3bridge.so
 
       - uses: actions/upload-artifact@v4
         with:
-          name: libapp-arm64
-          path: build/libapp.so
+          name: librr3bridge-arm64
+          path: build/librr3bridge.so
