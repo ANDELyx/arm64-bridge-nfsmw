@@ -37,7 +37,8 @@
 namespace cfg {
 // Guest modules in ARM32 load (= constructor) order, as MainActivity loaded them. Disjoint reservations below
 // the guest heap (0x50000000) that cover each PT_LOAD span (5.66 / 1.04 / 0.33 / 0.37 MiB). liblens_flare.so
-// (the port's own lens flare library, loaded last by the original) is not part of this first milestone.
+// (the port's own lens flare library, loaded last by the original) runs its constructor after the game library:
+// a thread waits for libRealRacing3.so in dl_iterate_phdr and patches the renderer's lens flare stub.
 struct Module {
     const char* name;
     uint32_t base;
@@ -48,6 +49,7 @@ constexpr Module kModules[] = {
     {"libstlport_shared.so", 0x40A00000, 0x40B00000},
     {"libcloudcellapi.so", 0x40B00000, 0x40C00000},
     {"libRealRacing3.so", 0x40000000, 0x40800000},
+    {"liblens_flare.so", 0x40C00000, 0x40D00000},
 };
 constexpr const char* kGuestLibDir = "guest_libs/";
 constexpr const char* kActivityClass = "com/firemint/realracing3/MainActivity";

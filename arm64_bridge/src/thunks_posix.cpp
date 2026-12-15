@@ -1998,6 +1998,9 @@ void ThunkManager::RegisterPosixComplements() {
     });
     // Old anti-debug probe: report "not traced" instead of failing PTRACE_TRACEME.
     RegisterThunk("ptrace",[](Jit& j,Host&) { j.Regs()[0]=0; });
+    // liblens_flare.so (the port's ARM32 lens flare library): libm fmaxf, and fork handlers (the guest never forks).
+    RegisterThunk("fmaxf",[](Jit& j,Host&) { WriteSF(j,0,fmaxf(ReadSF(j,0),ReadSF(j,1))); });
+    RegisterThunk("__register_atfork",[](Jit& j,Host&) { j.Regs()[0]=0; });
     RegisterThunk("__android_log_assert",[](Jit& j,Host& h) {
         VarArgs args(j,h,3);std::string text=j.Regs()[2]?Format(h,String(h,j.Regs()[2]),args):String(h,j.Regs()[0]);
         LOGE("Guest assertion: %s",text.c_str());h.Fail("Guest Android assertion");

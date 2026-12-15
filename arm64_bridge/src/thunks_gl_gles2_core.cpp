@@ -1091,6 +1091,42 @@ void RegisterGles2CoreThunks(ThunkManager& manager) {
         glEndQuery(static_cast<GLenum>(args.U32()));
     });
 
+    // Real Racing 3 lens flare occlusion (liblens_flare.so): the core glGetQueryObjectuiv and the
+    // GL_EXT_occlusion_query_boolean names, which on the ES 3.x host are the same queries as the core calls.
+    auto get_query_object = [](Dynarmic::A32::Jit& jit, DynarmicHost& host) {
+        Arm32CallArgs args(jit, host);
+        const GLuint id = static_cast<GLuint>(args.U32());
+        const GLenum pname = static_cast<GLenum>(args.U32());
+        GLuint* out = GuestOutputArray<GLuint>(host, args.Ptr(), 1, 1, "glGetQueryObjectuiv");
+        if (out) glGetQueryObjectuiv(id, pname, out);
+    };
+    manager.RegisterThunk("glGetQueryObjectuiv", get_query_object);
+    manager.RegisterThunk("glGetQueryObjectuivEXT", get_query_object);
+    manager.RegisterThunk("glGenQueriesEXT", [](Dynarmic::A32::Jit& jit, DynarmicHost& host) {
+        Arm32CallArgs args(jit, host);
+        const GLsizei count = static_cast<GLsizei>(args.I32());
+        const uint32_t ids_address = args.Ptr();
+        GLuint* ids = count > 0 ? GuestOutputArray<GLuint>(
+            host, ids_address, static_cast<size_t>(count), 1, "glGenQueriesEXT") : nullptr;
+        if (count <= 0 || ids) glGenQueries(count, ids);
+    });
+    manager.RegisterThunk("glDeleteQueriesEXT", [](Dynarmic::A32::Jit& jit, DynarmicHost& host) {
+        Arm32CallArgs args(jit, host);
+        const GLsizei count = static_cast<GLsizei>(args.I32());
+        bool valid = false;
+        const GLuint* ids = CountedGuestValues<GLuint>(
+            host, args.Ptr(), count, 1, "glDeleteQueriesEXT", &valid);
+        if (valid) glDeleteQueries(count, ids);
+    });
+    manager.RegisterThunk("glBeginQueryEXT", [](Dynarmic::A32::Jit& jit, DynarmicHost& host) {
+        Arm32CallArgs args(jit, host);
+        glBeginQuery(static_cast<GLenum>(args.U32()), static_cast<GLuint>(args.U32()));
+    });
+    manager.RegisterThunk("glEndQueryEXT", [](Dynarmic::A32::Jit& jit, DynarmicHost& host) {
+        Arm32CallArgs args(jit, host);
+        glEndQuery(static_cast<GLenum>(args.U32()));
+    });
+
     manager.RegisterThunk("glBeginTransformFeedback", [](Dynarmic::A32::Jit& jit,
                                                             DynarmicHost& host) {
         Arm32CallArgs args(jit, host);
