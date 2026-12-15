@@ -1900,6 +1900,84 @@ void ThunkManager::RegisterPosixComplements() {
     RegisterThunk("asprintf",[allocated_print](Jit& j,Host& h) { allocated_print(j,h,false); });
     RegisterThunk("vasprintf",[allocated_print](Jit& j,Host& h) { allocated_print(j,h,true); });
     RegisterThunk("vsscanf",[](Jit& j,Host& h) { VarArgs args(j,h,j.Regs()[2],true);j.Regs()[0]=Scan(h,String(h,j.Regs()[0]),String(h,j.Regs()[1]),args); });
+
+    // ---- Real Racing 3 1.1.12 (ARM32 Bionic of 2013 + STLport) imports without a provider ----
+    RegisterThunk("coshf",[](Jit& j,Host&) { WriteSF(j,0,coshf(ReadSF(j,0))); });
+    RegisterThunk("sinhf",[](Jit& j,Host&) { WriteSF(j,0,sinhf(ReadSF(j,0))); });
+    RegisterThunk("hypot",[](Jit& j,Host&) { WriteDF(j,0,hypot(ReadDF(j,0),ReadDF(j,1))); });
+    RegisterThunk("__fpclassifyd",[](Jit& j,Host&) { j.Regs()[0]=std::fpclassify(ReadDF(j,0)); });
+    RegisterThunk("strnlen",[](Jit& j,Host& h) {
+        const size_t n=j.Regs()[1];
+        j.Regs()[0]=n?static_cast<uint32_t>(strnlen(BoundedString(h,j.Regs()[0],n),n)):0;
+    });
+    // ARM32 wchar_t is an unsigned 32-bit value.
+    auto wide_at=[](Host& h,uint32_t base,size_t i) { uint32_t c;memcpy(&c,Span(h,base+static_cast<uint32_t>(4*i),4),4);return c; };
+    RegisterThunk("wcscmp",[wide_at](Jit& j,Host& h) {
+        for(size_t i=0;;++i) {
+            const uint32_t a=wide_at(h,j.Regs()[0],i),b=wide_at(h,j.Regs()[1],i);
+            if(a!=b) { j.Regs()[0]=a<b?UINT32_MAX:1;return; }
+            if(!a) { j.Regs()[0]=0;return; }
+        }
+    });
+    RegisterThunk("wcsncpy",[wide_at](Jit& j,Host& h) {
+        const uint32_t dst=j.Regs()[0],src=j.Regs()[1];const size_t n=j.Regs()[2];
+        if(n) {
+            auto* out=static_cast<uint8_t*>(Span(h,dst,n*4));
+            bool ended=false;
+            for(size_t i=0;i<n;++i) {
+                const uint32_t c=ended?0:wide_at(h,src,i);
+                if(!c)ended=true;
+                memcpy(out+4*i,&c,4);
+            }
+        }
+        j.Regs()[0]=dst;
+    });
+    // fpos_t is a 32-bit off_t in the ARM32 Bionic of that NDK.
+    RegisterThunk("fgetpos",[](Jit& j,Host& h) {
+        const uint32_t pos=j.Regs()[1];Span(h,pos,4);
+        const off_t value=WithFile(j.Regs()[0],off_t(-1),[](FILE* f) { return ftello(f); });
+        if(value<0) { Result(j,h,-1);return; }
+        if(value>INT32_MAX) { Failure(j,h,EOVERFLOW);return; }
+        h.MemoryWrite32(pos,static_cast<uint32_t>(value));j.Regs()[0]=0;
+    });
+    RegisterThunk("fsetpos",[](Jit& j,Host& h) {
+        const uint32_t pos=j.Regs()[1];Span(h,pos,4);
+        const off_t value=static_cast<int32_t>(h.MemoryRead32(pos));
+        Result(j,h,WithFile(j.Regs()[0],-1,[&](FILE* f) { return fseeko(f,value,SEEK_SET); }));
+    });
+    // fscanf cannot be forwarded (the host stream is not a guest buffer); fail loudly until a caller shows up.
+    RegisterThunk("fscanf",[](Jit& j,Host& h) {
+        LOGE("unsupported guest fscanf (returns EOF); the caller needs a stream scanner");
+        Failure(j,h,ENOTSUP);
+    });
+    // struct timeb on ARM32: time_t time; unsigned short millitm; short timezone; short dstflag.
+    RegisterThunk("ftime",[](Jit& j,Host& h) {
+        const uint32_t out=j.Regs()[0];auto* b=static_cast<uint8_t*>(Span(h,out,12));
+        timespec now{};clock_gettime(CLOCK_REALTIME,&now);
+        const uint32_t seconds=static_cast<uint32_t>(now.tv_sec);const uint16_t millis=static_cast<uint16_t>(now.tv_nsec/1000000);
+        memset(b,0,12);memcpy(b,&seconds,4);memcpy(b+4,&millis,2);
+        j.Regs()[0]=0;
+    });
+    RegisterThunk("inet_ntoa",[](Jit& j,Host& h) {
+        static std::mutex mutex;static uint32_t buffer=0;
+        std::lock_guard lock(mutex);
+        if(!buffer)buffer=h.GuestAlloc(16);
+        if(!buffer) { j.Regs()[0]=0;return; }
+        const uint32_t a=j.Regs()[0];  // network-order bytes: the lowest byte is the first octet
+        char text[16];snprintf(text,sizeof(text),"%u.%u.%u.%u",a&255,(a>>8)&255,(a>>16)&255,a>>24);
+        memcpy(Span(h,buffer,16),text,sizeof(text));j.Regs()[0]=buffer;
+    });
+    // Legacy Bionic signal(): SIG_DFL/SIG_IGN are recorded; guest handlers are not delivered (see sigaction).
+    RegisterThunk("bsd_signal",[](Jit& j,Host& h) {
+        static std::mutex mutex;static uint32_t dispositions[65];
+        const uint32_t signal=j.Regs()[0],handler=j.Regs()[1];
+        if(!signal||signal>64) { errno=EINVAL;Errno(h,EINVAL);j.Regs()[0]=UINT32_MAX;return; }
+        if(handler>1)LOGE("guest handler 0x%08x for signal %u is recorded but never delivered",handler,signal);
+        std::lock_guard lock(mutex);
+        j.Regs()[0]=dispositions[signal];dispositions[signal]=handler;
+    });
+    // Old anti-debug probe: report "not traced" instead of failing PTRACE_TRACEME.
+    RegisterThunk("ptrace",[](Jit& j,Host&) { j.Regs()[0]=0; });
     RegisterThunk("__android_log_assert",[](Jit& j,Host& h) {
         VarArgs args(j,h,3);std::string text=j.Regs()[2]?Format(h,String(h,j.Regs()[2]),args):String(h,j.Regs()[0]);
         LOGE("Guest assertion: %s",text.c_str());h.Fail("Guest Android assertion");
