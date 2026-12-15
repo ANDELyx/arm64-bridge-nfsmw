@@ -885,7 +885,8 @@ void PrintToBuffer(Jit& j,Host& h,bool bounded,bool list){
 }
 
 // Each scanf conversion is parsed by the host, but values are stored using guest widths.
-int Scan(Host& h,const char* input,const char* format,VarArgs& args){
+int Scan(Host& h,const char* input,const char* format,VarArgs& args,const char** stopped=nullptr){
+    struct StopGuard{const char*& cursor;const char** out;~StopGuard(){if(out)*out=cursor;}} stop_guard{input,stopped};
     const char* start=input;int assigned=0;
     while(*format){
         if(isspace(static_cast<unsigned char>(*format))){
@@ -1945,10 +1946,29 @@ void ThunkManager::RegisterPosixComplements() {
         const off_t value=static_cast<int32_t>(h.MemoryRead32(pos));
         Result(j,h,WithFile(j.Regs()[0],-1,[&](FILE* f) { return fseeko(f,value,SEEK_SET); }));
     });
-    // fscanf cannot be forwarded (the host stream is not a guest buffer); fail loudly until a caller shows up.
+    // fscanf: scan a window of the host stream with the shared scanner, then seek back over what the format
+    // did not consume (the scanner stops where C scanf would). A stream that cannot seek is refused.
     RegisterThunk("fscanf",[](Jit& j,Host& h) {
-        LOGE("unsupported guest fscanf (returns EOF); the caller needs a stream scanner");
-        Failure(j,h,ENOTSUP);
+        const uint32_t file=j.Regs()[0];
+        const std::string format=String(h,j.Regs()[1]);
+        VarArgs args(j,h,2);
+        int result=EOF,error=0;
+        WithFile(file,0,[&](FILE* f) {
+            constexpr size_t kWindow=4096;
+            const off_t start=ftello(f);
+            if(start<0) { error=ESPIPE;return 0; }
+            std::vector<char> window(kWindow+1);
+            const size_t n=fread(window.data(),1,kWindow,f);
+            window[n]=0;
+            if(!n) return 0;                       // end of stream: EOF, indicator stays set
+            const char* stopped=window.data();
+            result=Scan(h,window.data(),format.c_str(),args,&stopped);
+            if(result==EOF&&n<kWindow) return 0;   // everything was consumed up to the real end: keep EOF set
+            if(fseeko(f,start+static_cast<off_t>(stopped-window.data()),SEEK_SET)) error=errno;
+            return 0;
+        });
+        if(error) { LOGE("guest fscanf failed on a non-seekable or unreadable stream (errno %d)",error);result=EOF;Errno(h,error); }
+        j.Regs()[0]=static_cast<uint32_t>(result);
     });
     // struct timeb on ARM32: time_t time; unsigned short millitm; short timezone; short dstflag.
     RegisterThunk("ftime",[](Jit& j,Host& h) {
