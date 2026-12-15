@@ -16,6 +16,7 @@
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
@@ -220,6 +221,57 @@ R Forward(JNIEnv* env, Self self, Args... args) {
     (PushArg(call, args), ...);
     const uint32_t result = call.Run(Id);
     if constexpr (!std::is_void_v<R>) return static_cast<R>(result);
+}
+
+// FMOD Ex Java output (org.fmod.FMODAudioDevice). fmodProcess mixes into a direct ByteBuffer that Java
+// allocated, i.e. host memory the guest cannot address. The guest gets a direct buffer over an arena scratch
+// block of the same capacity and the mixed PCM is copied into the Java buffer after the call. One scratch
+// block and one global buffer reference per capacity, reused for every audio period (same scheme as the NFS
+// adapter). The first calls of both natives are logged to show which audio path the game really uses.
+struct FmodScratch {
+    jlong capacity = 0;
+    uint32_t guest = 0;
+    jobject buffer = nullptr;
+};
+std::mutex g_fmod_mutex;
+FmodScratch g_fmod_scratch;
+std::atomic<int> g_fmod_logged{0};
+
+jint N_FmodGetInfo(JNIEnv* env, jobject self, jint what) {
+    const jint value = static_cast<jint>(GuestCall(env, self).Int(what).Run(kFMODAudioDevice_fmodGetInfo));
+    if (g_fmod_logged.fetch_add(1) < 32) LOGI("fmodGetInfo(%d) = %d", what, value);
+    return value;
+}
+
+jint N_FmodProcess(JNIEnv* env, jobject self, jobject buffer) {
+    if (!g_host) return 0;
+    void* host_pcm = buffer ? env->GetDirectBufferAddress(buffer) : nullptr;
+    const jlong capacity = buffer ? env->GetDirectBufferCapacity(buffer) : -1;
+    if (!host_pcm || capacity <= 0 || capacity > (1 << 22)) {
+        LOGE("fmodProcess: unusable Java buffer address=%p capacity=%lld", host_pcm, static_cast<long long>(capacity));
+        return 0;
+    }
+    std::lock_guard lock(g_fmod_mutex);
+    if (g_fmod_scratch.capacity != capacity) {
+        if (g_fmod_scratch.buffer) env->DeleteGlobalRef(g_fmod_scratch.buffer);
+        if (g_fmod_scratch.guest) g_host->GuestFree(g_fmod_scratch.guest);
+        g_fmod_scratch = {};
+        const uint32_t guest = g_host->GuestAlloc(static_cast<size_t>(capacity), 16);
+        jobject local = guest ? env->NewDirectByteBuffer(g_host->GetGuestMemoryBase() + guest, capacity) : nullptr;
+        if (!local) {
+            if (guest) g_host->GuestFree(guest);
+            LOGE("fmodProcess: guest scratch allocation failed (%lld bytes)", static_cast<long long>(capacity));
+            return 0;
+        }
+        g_fmod_scratch = {capacity, guest, env->NewGlobalRef(local)};
+        env->DeleteLocalRef(local);
+        LOGI("fmodProcess: guest scratch 0x%08X, %lld bytes", guest, static_cast<long long>(capacity));
+    }
+    const jint rc = static_cast<jint>(GuestCall(env, self).Object(g_fmod_scratch.buffer).Run(kFMODAudioDevice_fmodProcess));
+    memcpy(host_pcm, g_host->GetGuestMemoryBase() + g_fmod_scratch.guest, static_cast<size_t>(capacity));
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 8) LOGI("fmodProcess -> %d (%lld bytes)", rc, static_cast<long long>(capacity));
+    return rc;
 }
 
 #define RR3_NATIVES_PART 2

@@ -173,8 +173,8 @@ const JNINativeMethod kMethods7[] = {
     {"BurstlyCallback", "(ILjava/lang/String;)V", reinterpret_cast<void*>(&Forward<kCC_BurstlyManager_Class_BurstlyCallback, void, jobject, jint, jobject>)},
 };
 const JNINativeMethod kMethods8[] = {
-    {"fmodGetInfo", "(I)I", reinterpret_cast<void*>(&Forward<kFMODAudioDevice_fmodGetInfo, jint, jobject, jint>)},
-    {"fmodProcess", "(Ljava/nio/ByteBuffer;)I", reinterpret_cast<void*>(&Forward<kFMODAudioDevice_fmodProcess, jint, jobject, jobject>)},
+    {"fmodGetInfo", "(I)I", reinterpret_cast<void*>(&N_FmodGetInfo)},
+    {"fmodProcess", "(Ljava/nio/ByteBuffer;)I", reinterpret_cast<void*>(&N_FmodProcess)},
 };
 const NativeTable kTables[] = {
     {"com/firemint/realracing3/Input", kMethods0, static_cast<jint>(std::size(kMethods0))},
