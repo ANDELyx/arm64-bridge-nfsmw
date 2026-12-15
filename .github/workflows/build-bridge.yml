@@ -17,7 +17,10 @@ jobs:
 
       - name: Install Ninja and Boost headers
         run: |
-          sudo apt-get update
+          # the runner image ships a Microsoft apt source that currently answers 403; drop it and
+          # do not let a failing third-party index stop the Ubuntu packages we need
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update || true
           sudo apt-get install -y ninja-build libboost1.83-dev
           mkdir -p "$RUNNER_TEMP/boost/include"
           cp -r /usr/include/boost "$RUNNER_TEMP/boost/include/"
