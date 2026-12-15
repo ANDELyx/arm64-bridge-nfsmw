@@ -763,9 +763,28 @@ void RegisterOpenSLESThunks(ThunkManager& manager, DynarmicHost& host) {
         jit.Regs()[0] = SL_RESULT_FEATURE_UNSUPPORTED;
     });
 
+    // SetConfiguration(self, key, value, size). The host player was already created and realized with
+    // SL_ANDROID_STREAM_MEDIA, so the guest's stream-type request is accepted as done: FMOD Ex (Real Racing 3)
+    // treats any other result as fatal for its OpenSL ES output ("FMOD error 33") and destroys the player.
     manager.RegisterThunk("SLConfig_SetConfiguration", [](Dynarmic::A32::Jit& jit, DynarmicHost& host) {
         std::lock_guard<std::recursive_mutex> api_lock(g_audioApiMutex);
-        jit.Regs()[0] = SL_RESULT_FEATURE_UNSUPPORTED;
+        const uint32_t key = jit.Regs()[1], value = jit.Regs()[2], size = jit.Regs()[3];
+        static constexpr char kStreamTypeKey[] = "androidPlaybackStreamType";  // SL_ANDROID_KEY_STREAM_TYPE
+        bool is_stream_type = GuestRangeValid(host.GetGuestMemorySize(), key, sizeof(kStreamTypeKey));
+        for (size_t i = 0; is_stream_type && i < sizeof(kStreamTypeKey); ++i) {
+            is_stream_type = host.MemoryRead8(key + static_cast<uint32_t>(i)) == static_cast<uint8_t>(kStreamTypeKey[i]);
+        }
+        if (!is_stream_type) {
+            jit.Regs()[0] = SL_RESULT_FEATURE_UNSUPPORTED;
+            return;
+        }
+        if (size != sizeof(SLint32) || !GuestRangeValid(host.GetGuestMemorySize(), value, sizeof(SLint32))) {
+            jit.Regs()[0] = SL_RESULT_PARAMETER_INVALID;
+            return;
+        }
+        LOGI("SLConfig_SetConfiguration: stream type %d requested (host player uses SL_ANDROID_STREAM_MEDIA)",
+             static_cast<int>(host.MemoryRead32(value)));
+        jit.Regs()[0] = SL_RESULT_SUCCESS;
     });
 
     manager.RegisterThunk("SLConfig_GetConfiguration", [](Dynarmic::A32::Jit& jit, DynarmicHost& host) {
